@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pkgs/
+
+# 登录态 / 本地缓存（cookie 只走环境变量 / Secret）
+*.cookie
+cookies.json
+cookies*.json
+.env
+
+# 日志 / 截图
+*.log
+shots/
+*.png
+
+# 运行时数据（可选提交 data/jobs.db，按需）
+# data/jobs.db
