@@ -1,0 +1,29 @@
+{
+  "search": {
+    "keywords": ["数据分析", "数据科学", "商业分析", "策略运营", "经营分析", "用户增长"],
+    "cities": [""],
+    "pages": 3,
+    "page_size": 20
+  },
+  "match": {
+    "direction_words": {
+      "数据分析": ["数据分析", "数分"],
+      "数据科学": ["数据科学"],
+      "商业分析": ["商业分析"],
+      "策略运营": ["策略运营"],
+      "经营分析": ["经营分析"],
+      "用户增长": ["用户增长", "增长分析"]
+    },
+    "exclude_companies": [],
+    "exclude_title_keywords": ["数据标注", "数据采集", "审核", "客服", "销售", "广告投放", "电销"],
+    "min_score": 60
+  },
+  "apply": {
+    "enabled": false,
+    "max_per_run": 5,
+    "max_per_day": 20
+  },
+  "notify": {
+    "wxpusher_uid": ""
+  }
+}
