@@ -13,8 +13,8 @@
     "cities": [
       ""
     ],
-    "pages": 10,
-    "page_size": 20,
+    "pages": 20,
+    "page_size": 50,
     "only_big_companies": true,
     "company_keywords": [
       "字节跳动",
@@ -30,6 +30,106 @@
       "网易",
       "携程",
       "京东"
+    ],
+    "companies": [
+      {
+        "name": "字节跳动",
+        "code": "CZ469217510",
+        "aliases": [
+          "字节跳动",
+          "字节"
+        ]
+      },
+      {
+        "name": "滴滴",
+        "code": "CZ497850020",
+        "aliases": [
+          "滴滴"
+        ]
+      },
+      {
+        "name": "快手",
+        "code": "",
+        "aliases": [
+          "快手"
+        ]
+      },
+      {
+        "name": "小红书",
+        "code": "CZ582046620",
+        "aliases": [
+          "小红书"
+        ]
+      },
+      {
+        "name": "得物App",
+        "code": "CZ699283530",
+        "aliases": [
+          "得物"
+        ]
+      },
+      {
+        "name": "百度",
+        "code": "CZ000147540",
+        "aliases": [
+          "百度"
+        ]
+      },
+      {
+        "name": "NIO蔚来",
+        "code": "CZ279171030",
+        "aliases": [
+          "蔚来",
+          "NIO"
+        ]
+      },
+      {
+        "name": "美团",
+        "code": "CZ383625320",
+        "aliases": [
+          "北京三快",
+          "美团"
+        ]
+      },
+      {
+        "name": "哔哩哔哩",
+        "code": "CZ467145980",
+        "aliases": [
+          "哔哩哔哩",
+          "哔哩",
+          "bilibili",
+          "B站",
+          "宽娱"
+        ]
+      },
+      {
+        "name": "小米",
+        "code": "CZ483710520",
+        "aliases": [
+          "小米"
+        ]
+      },
+      {
+        "name": "网易",
+        "code": "CZ147576900",
+        "aliases": [
+          "网易"
+        ]
+      },
+      {
+        "name": "携程",
+        "code": "CZ270820210",
+        "aliases": [
+          "携程"
+        ]
+      },
+      {
+        "name": "京东",
+        "code": "CZ192921310",
+        "aliases": [
+          "京东"
+        ]
+      }
     ]
   },
   "match": {
