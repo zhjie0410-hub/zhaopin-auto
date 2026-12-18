@@ -1,0 +1,217 @@
+# -*- coding: utf-8 -*-
+"""采集 → 打分 → 投递 的主流程。"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime
+from pathlib import Path
+
+from .client import Client, ZhaopinError
+from .state import Store
+
+KEY_POINTS = {
+    "sql": 8, "python": 6, "excel": 4, "hive": 4, "tableau": 5, "power bi": 4, "powerbi": 4,
+    "ab实验": 8, "ab测试": 8, "a/b": 8, "实验": 4, "假设检验": 4,
+    "指标体系": 6, "归因": 6, "异动": 4, "漏斗": 4, "留存": 4, "用户分层": 4, "rfm": 4,
+    "用户增长": 6, "策略": 4, "补贴": 4, "激励": 4, "商业化": 4,
+    "lightgbm": 5, "xgboost": 4, "机器学习": 4, "数据挖掘": 4, "spss": 3, "r语言": 3,
+}
+
+
+def load_config(path: str | Path) -> dict:
+    p = Path(path)
+    if not p.exists():
+        raise FileNotFoundError(f"配置文件不存在：{p}")
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def pick_direction(title: str, direction_words: dict) -> str:
+    for name, words in (direction_words or {}).items():
+        if any(w in title for w in words):
+            return name
+    return ""
+
+
+def score_job(job: dict, cfg: dict) -> tuple[float, list[str]]:
+    reasons: list[str] = []
+    total = 60.0
+    if job.get("direction"):
+        total += 20
+        reasons.append(f"方向「{job['direction']}」+20")
+    blob = " ".join([job.get("title", ""), job.get("company", ""), job.get("skills", "")]).lower()
+    for kw, pts in KEY_POINTS.items():
+        if kw in blob:
+            total += pts
+            reasons.append(f"{kw}+{pts}")
+    city = job.get("city", "") or ""
+    if any(c in city for c in ("北京", "上海", "杭州", "深圳", "广州")):
+        total += 6
+        reasons.append("一线城市+6")
+    days = job.get("age_days")
+    if isinstance(days, int) and days >= 0:
+        if days <= 7:
+            total += 8
+            reasons.append("近7天+8")
+        elif days <= 30:
+            total += 4
+            reasons.append("近30天+4")
+    return round(total, 1), reasons
+
+
+def _days_since(publish_time: str) -> int:
+    if not publish_time:
+        return -1
+    try:
+        dt = datetime.strptime(publish_time[:10], "%Y-%m-%d")
+        return (datetime.now() - dt).days
+    except Exception:
+        return -1
+
+
+def collect(client: Client, cfg: dict, store: Store, *, max_pages: int | None = None) -> dict:
+    search = cfg.get("search", {})
+    keywords = search.get("keywords") or ["数据分析"]
+    cities = search.get("cities") or [""]
+    pages = int(max_pages if max_pages is not None else search.get("pages", 3))
+    size = int(search.get("page_size", 20))
+    match = cfg.get("match", {})
+    direction_words = match.get("direction_words") or {}
+    exclude_companies = match.get("exclude_companies") or []
+    exclude_titles = match.get("exclude_title_keywords") or []
+    min_score = float(match.get("min_score", 60))
+
+    seen, kept, skipped = set(), 0, 0
+    for kw in keywords:
+        for city in cities:
+            for page in range(1, pages + 1):
+                try:
+                    resp = client.search(kw, city=city, page=page, size=size)
+                except ZhaopinError as e:
+                    print(f"  [{kw}/{city}/p{page}] 请求失败：{e}")
+                    break
+                data = resp.get("data") or {}
+                lst = data.get("list") or []
+                if not lst:
+                    break
+                for it in lst:
+                    jid = str(it.get("jobId") or "")
+                    if not jid or jid in seen:
+                        continue
+                    seen.add(jid)
+                    title = it.get("name") or ""
+                    company = it.get("companyName") or ""
+                    if not it.get("workType") == "实习" and "实习" not in title:
+                        skipped += 1
+                        continue
+                    if any(c and c in company for c in exclude_companies):
+                        skipped += 1
+                        continue
+                    if any(w in title for w in exclude_titles):
+                        skipped += 1
+                        continue
+                    direction = pick_direction(title, direction_words)
+                    if not direction:
+                        skipped += 1
+                        continue
+                    skills = " ".join(str(s.get("value", "")) for s in (it.get("skillLabel") or []) if isinstance(s, dict))
+                    job = {
+                        "job_id": jid,
+                        "number": it.get("number") or "",
+                        "title": title,
+                        "company": company,
+                        "city": it.get("workCity") or "",
+                        "city_id": str(it.get("cityId") or ""),
+                        "salary": it.get("salaryReal") or "",
+                        "work_type": it.get("workType") or "",
+                        "direction": direction,
+                        "publish_time": it.get("publishTime") or "",
+                        "url": it.get("positionURL") or f"https://www.zhaopin.com/jobdetail/{it.get('number','')}.htm",
+                        "skills": skills,
+                        "has_applied": bool(it.get("hasAppliedPosition")),
+                        "age_days": _days_since(it.get("publishTime") or ""),
+                    }
+                    score, reasons = score_job(job, cfg)
+                    job["score"] = score
+                    job["verdict"] = "推荐" if score >= min_score else "观望"
+                    job["reasons"] = "；".join(reasons)
+                    store.upsert_job(job)
+                    if job["verdict"] == "推荐":
+                        kept += 1
+                if data.get("isEndPage") or len(lst) < size:
+                    break
+    print(f"  搜索去重 {len(seen)} 个，过滤剔除 {skipped} 个，推荐 {kept} 个")
+    return {"seen": len(seen), "kept": kept, "skipped": skipped}
+
+
+def _resume_info(prep: dict) -> tuple[str, str, str]:
+    d = prep.get("data") or {}
+    resumes = d.get("resumes") or []
+    online = resumes[0].get("number") if resumes else ""
+    att = d.get("attachmentResumeInfo") or {}
+    return (online or "", str(att.get("defaultAttachmentType") or ""),
+            str(att.get("defaultAttachmentPath") or ""))
+
+
+def apply_jobs(client: Client, cfg: dict, store: Store, *, dry_run: bool = True,
+               limit: int | None = None) -> dict:
+    apply_cfg = cfg.get("apply", {})
+    if not dry_run and not apply_cfg.get("enabled", False):
+        print("  apply.enabled = false，跳过投递（只做了预检）")
+        dry_run = True
+    max_per_run = int(limit if limit is not None else apply_cfg.get("max_per_run", 5))
+    max_per_day = int(apply_cfg.get("max_per_day", 20))
+    today = store.count_today()
+    if today >= max_per_day:
+        print(f"  今日已投 {today} 份，达上限 {max_per_day}，停止")
+        return {"attempted": 0, "success": 0, "failed": 0}
+    left = max(0, min(max_per_run, max_per_day - today))
+
+    rows = store.candidates()
+    print(f"  候选 {len(rows)} 个，本次最多投 {left} 个{'（预检）' if dry_run else ''}")
+    if not rows or left == 0:
+        return {"attempted": 0, "success": 0, "failed": 0}
+
+    try:
+        prep = client.preparation()
+    except ZhaopinError as e:
+        print(f"  取简历信息失败：{e}")
+        return {"attempted": 0, "success": 0, "failed": 0}
+    online_no, att_type, att_id = _resume_info(prep)
+    print(f"  在线简历号：{online_no[:24]}… | 附件简历类型：{att_type or '-'} id：{att_id or '-'}")
+
+    n_ok = n_fail = 0
+    for row in rows[:left]:
+        job = dict(row)
+        try:
+            pro = client.prologue(job.get("title", ""))
+            greeting = ((pro.get("data") or {}).get("text") or "").strip()
+        except Exception:
+            greeting = ""
+        print(f"  ▶ {job['score']:.1f} 分 | {job['company']} | {job['title']}")
+        if greeting:
+            print(f"    招呼语：{greeting[:60]}…")
+        if dry_run:
+            print("    （预检）可以投递，本次不发送")
+            store.record_application(job, "dry_run", "预检未投")
+            continue
+        try:
+            resp = client.application(job.get("number", ""), job.get("city_id", ""),
+                                      online_no, att_type, att_id)
+        except ZhaopinError as e:
+            print(f"    ❌ 投递失败：{e}")
+            store.record_application(job, "failed", str(e))
+            n_fail += 1
+            continue
+        ok = resp.get("error") is False and (resp.get("message") == "SUCCESS" or resp.get("status") == 200)
+        if ok:
+            note = f"投递成功；招呼语：{greeting[:200]}"
+            store.record_application(job, "success", note)
+            store.set_applied_flag(str(job.get("job_id")))
+            n_ok += 1
+            print("    ✅ 已投递（简历+招呼语已发送）")
+        else:
+            print("    ❌ 投递返回异常：", json.dumps(resp, ensure_ascii=False)[:200])
+            store.record_application(job, "failed", json.dumps(resp, ensure_ascii=False)[:300])
+            n_fail += 1
+    return {"attempted": n_ok + n_fail, "success": n_ok, "failed": n_fail}
