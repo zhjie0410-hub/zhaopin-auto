@@ -69,8 +69,108 @@ def _days_since(publish_time: str) -> int:
         return -1
 
 
+def collect_companies(client: Client, cfg: dict, store: Store, *, max_pages: int | None = None) -> dict:
+    """按公司抓：先拉每家公司全部在招岗位，再二次筛：实习 + 方向关键词。"""
+    search = cfg.get("search", {})
+    companies = search.get("companies") or []
+    pages = int(max_pages if max_pages is not None else search.get("pages", 20))
+    size = int(search.get("page_size", 50))
+    match = cfg.get("match", {})
+    direction_words = match.get("direction_words") or {}
+    exclude_companies = match.get("exclude_companies") or []
+    exclude_titles = match.get("exclude_title_keywords") or []
+    min_score = float(match.get("min_score", 60))
+
+    seen: set[str] = set()
+    kept = 0
+    for c in companies:
+        name = c.get("name", "") or ""
+        code = (c.get("code") or "").strip()
+        if not code:
+            print(f"  [{name}] 无公司 code，跳过")
+            continue
+        total = 0
+        got = interns = kept_c = 0
+        for page in range(1, pages + 1):
+            try:
+                resp = client.company_positions(code, page=page, size=size)
+            except ZhaopinError as e:
+                print(f"  [{name}/p{page}] 请求失败：{e}")
+                break
+            data = resp.get("data") or {}
+            if page == 1:
+                total = int(data.get("count") or 0)
+            lst = data.get("list") or []
+            if not lst:
+                break
+            for it in lst:
+                jid = str(it.get("jobId") or "")
+                if not jid or jid in seen:
+                    continue
+                seen.add(jid)
+                got += 1
+                title = it.get("name") or ""
+                company = it.get("companyName") or name
+                if it.get("workType") != "实习" and "实习" not in title:
+                    continue
+                interns += 1
+                if any(x and x in company for x in exclude_companies):
+                    continue
+                if any(w in title for w in exclude_titles):
+                    continue
+                direction = pick_direction(title, direction_words)
+                if not direction:
+                    continue
+                skills = " ".join(str(s.get("value", "")) for s in (it.get("skillLabel") or []) if isinstance(s, dict))
+                job = {
+                    "job_id": jid,
+                    "number": it.get("number") or "",
+                    "title": title,
+                    "company": company,
+                    "city": it.get("workCity") or "",
+                    "city_id": str(it.get("cityId") or ""),
+                    "salary": it.get("salaryReal") or "",
+                    "work_type": it.get("workType") or "",
+                    "direction": direction,
+                    "publish_time": it.get("publishTime") or "",
+                    "url": it.get("positionURL") or f"https://www.zhaopin.com/jobdetail/{it.get('number','')}.htm",
+                    "skills": skills,
+                    "has_applied": bool(it.get("hasAppliedPosition")),
+                    "age_days": _days_since(it.get("publishTime") or ""),
+                }
+                score, reasons = score_job(job, cfg)
+                job["score"] = score
+                job["verdict"] = "推荐" if score >= min_score else "观望"
+                job["reasons"] = "；".join(reasons)
+                store.upsert_job(job)
+                kept_c += 1
+                kept += 1
+            if data.get("isEndPage") or len(lst) < size:
+                break
+        print(f"  [{name}] 在招 {total}，抓取 {got}，其中实习 {interns}，方向匹配 {kept_c}")
+
+    # 旧库里不在当前公司名单的岗位标为跳过，避免 apply 投到名单外
+    all_aliases = []
+    for c in companies:
+        all_aliases.append(c.get("name", "") or "")
+        all_aliases.extend(c.get("aliases") or [])
+    all_aliases = [a for a in all_aliases if a]
+    stale = 0
+    for row in store.conn.execute("SELECT job_id, company FROM jobs").fetchall():
+        if not any(a in (row["company"] or "") for a in all_aliases):
+            store.conn.execute("UPDATE jobs SET verdict='跳过' WHERE job_id=?", (row["job_id"],))
+            stale += 1
+    store.conn.commit()
+    if stale:
+        print(f"  旧岗位移出推荐（不在当前公司名单）：{stale} 个")
+    print(f"  共抓取 {len(seen)} 个岗位，推荐 {kept} 个")
+    return {"seen": len(seen), "kept": kept, "skipped": len(seen) - kept}
+
+
 def collect(client: Client, cfg: dict, store: Store, *, max_pages: int | None = None) -> dict:
     search = cfg.get("search", {})
+    if search.get("companies"):
+        return collect_companies(client, cfg, store, max_pages=max_pages)
     keywords = search.get("keywords") or ["数据分析"]
     cities = search.get("cities") or [""]
     pages = int(max_pages if max_pages is not None else search.get("pages", 3))
@@ -174,8 +274,16 @@ def _resume_info(prep: dict) -> tuple[str, str, str]:
     resumes = d.get("resumes") or []
     online = resumes[0].get("number") if resumes else ""
     att = d.get("attachmentResumeInfo") or {}
-    return (online or "", str(att.get("defaultAttachmentType") or ""),
-            str(att.get("defaultAttachmentPath") or ""))
+    att_type = str(att.get("defaultAttachmentType") or "")
+    att_id = str(att.get("defaultAttachmentPath") or "")
+    if not att_id:
+        # 没有设置默认附件简历时，用最新上传的附件
+        files = att.get("fileList") or []
+        pick = next((f for f in files if f.get("attachmentNewest")), files[0] if files else None)
+        if pick:
+            att_type = att_type or "attachment"
+            att_id = str(pick.get("fileId") or "")
+    return (online or "", att_type, att_id)
 
 
 def apply_jobs(client: Client, cfg: dict, store: Store, *, dry_run: bool = True,
@@ -194,7 +302,15 @@ def apply_jobs(client: Client, cfg: dict, store: Store, *, dry_run: bool = True,
 
     rows = store.candidates()
     search_cfg = cfg.get("search", {})
-    if search_cfg.get("only_big_companies"):
+    companies_cfg = search_cfg.get("companies") or []
+    if companies_cfg:
+        all_names = []
+        for c in companies_cfg:
+            all_names.append(c.get("name", "") or "")
+            all_names.extend(c.get("aliases") or [])
+        all_names = [n for n in all_names if n]
+        rows = [r for r in rows if any(n in (r["company"] or "") for n in all_names)]
+    elif search_cfg.get("only_big_companies"):
         kws = search_cfg.get("company_keywords") or []
         aliases = (cfg.get("match") or {}).get("company_aliases") or {}
         def _ok(company: str) -> bool:
