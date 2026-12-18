@@ -145,8 +145,11 @@ def collect_companies(client: Client, cfg: dict, store: Store, *, max_pages: int
                 store.upsert_job(job)
                 kept_c += 1
                 kept += 1
-            if data.get("isEndPage") or len(lst) < size:
+            if data.get("isEndPage"):
                 break
+            if len(lst) < size:
+                # 接口偶尔会在未结束时返回不足一页（实测京东出现过 49/50），不能据此提前结束
+                print(f"  [{name}/p{page}] 本页仅 {len(lst)} 条且未标记结束，继续翻页")
         print(f"  [{name}] 在招 {total}，抓取 {got}，其中实习 {interns}，方向匹配 {kept_c}")
 
     # 旧库里不在当前公司名单的岗位标为跳过，避免 apply 投到名单外
@@ -156,10 +159,11 @@ def collect_companies(client: Client, cfg: dict, store: Store, *, max_pages: int
         all_aliases.extend(c.get("aliases") or [])
     all_aliases = [a for a in all_aliases if a]
     stale = 0
-    for row in store.conn.execute("SELECT job_id, company FROM jobs").fetchall():
+    for row in store.conn.execute("SELECT job_id, company, verdict FROM jobs").fetchall():
         if not any(a in (row["company"] or "") for a in all_aliases):
-            store.conn.execute("UPDATE jobs SET verdict='跳过' WHERE job_id=?", (row["job_id"],))
-            stale += 1
+            cur = store.conn.execute(
+                "UPDATE jobs SET verdict='跳过' WHERE job_id=? AND verdict != '跳过'", (row["job_id"],))
+            stale += cur.rowcount
     store.conn.commit()
     if stale:
         print(f"  旧岗位移出推荐（不在当前公司名单）：{stale} 个")
@@ -253,15 +257,16 @@ def collect(client: Client, cfg: dict, store: Store, *, max_pages: int | None = 
                     store.upsert_job(job)
                     if job["verdict"] == "推荐":
                         kept += 1
-                if data.get("isEndPage") or len(lst) < size:
+                if data.get("isEndPage"):
                     break
     if only_big:
         # 把库里不在当前公司名单的旧岗位标为跳过，避免 apply 时投到名单外的公司
         stale = 0
-        for row in store.conn.execute("SELECT job_id, company FROM jobs").fetchall():
+        for row in store.conn.execute("SELECT job_id, company, verdict FROM jobs").fetchall():
             if not company_ok(row["company"] or ""):
-                store.conn.execute("UPDATE jobs SET verdict='跳过' WHERE job_id=?", (row["job_id"],))
-                stale += 1
+                cur = store.conn.execute(
+                    "UPDATE jobs SET verdict='跳过' WHERE job_id=? AND verdict != '跳过'", (row["job_id"],))
+                stale += cur.rowcount
         store.conn.commit()
         if stale:
             print(f"  旧岗位移出推荐（不在当前公司名单）：{stale} 个")
