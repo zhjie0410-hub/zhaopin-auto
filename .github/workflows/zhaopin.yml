@@ -1,0 +1,71 @@
+name: 智联招聘自动投递
+
+on:
+  schedule:
+    - cron: "0 2 * * *"        # UTC 02:00 = 北京时间 10:00
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "run=采集+投递 / collect=只采集 / dryrun=只预检"
+        required: false
+        default: "run"
+        type: choice
+        options: [run, collect, dryrun]
+      pages:
+        description: "每个关键词翻几页"
+        required: false
+        default: "3"
+      limit:
+        description: "本次最多投几份"
+        required: false
+        default: "5"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zhaopin-auto
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUNBUFFERED: "1"
+      ZHAOPIN_COOKIES: ${{ secrets.ZHAOPIN_COOKIES }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 执行
+        run: |
+          MODE="${{ github.event.inputs.mode || 'run' }}"
+          PAGES="${{ github.event.inputs.pages || '3' }}"
+          LIMIT="${{ github.event.inputs.limit || '5' }}"
+          echo "mode=$MODE pages=$PAGES limit=$LIMIT"
+          if [ "$MODE" = "collect" ]; then
+            python -m zhaopin collect --pages "$PAGES"
+          elif [ "$MODE" = "dryrun" ]; then
+            python -m zhaopin collect --pages "$PAGES"
+            python -m zhaopin apply --limit "$LIMIT"
+          else
+            python -m zhaopin run --yes --pages "$PAGES" --limit "$LIMIT"
+          fi
+
+      - name: 提交岗位库
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/jobs.db
+          if git diff --cached --quiet; then
+            echo "数据没变化，不提交"
+          else
+            git commit -m "chore: 智联岗位库更新 $(date +'%Y-%m-%d %H:%M')"
+            git push
+          fi
