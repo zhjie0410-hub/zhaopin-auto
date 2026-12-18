@@ -37,6 +37,8 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: 安装 Python
         uses: actions/setup-python@v5
@@ -67,5 +69,18 @@ jobs:
             echo "数据没变化，不提交"
           else
             git commit -m "chore: 智联岗位库更新 $(date +'%Y-%m-%d %H:%M')"
-            git push
+            ok=0
+            for i in 1 2 3; do
+              if git pull --rebase origin main && git push; then
+                ok=1
+                break
+              fi
+              echo "推送失败，第 $i 次；5 秒后重试"
+              git rebase --abort 2>/dev/null || true
+              sleep 5
+            done
+            if [ "$ok" != "1" ]; then
+              echo "::error::岗位库推送失败（已重试 3 次）"
+              exit 1
+            fi
           fi
