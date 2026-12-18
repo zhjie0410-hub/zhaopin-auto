@@ -78,3 +78,19 @@ python -m zhaopin run --yes --cookie-file cookies.json
 2. **招呼语**：使用的是智联账号里已设置的「打招呼语」，投递时服务端自动发给 HR（可在智联消息设置里修改）。本项目会读取并打印本次使用的招呼语。
 3. **频率**：默认每次最多 5 份、每日最多 20 份，`apply.enabled/false` 可关闭投递。
 4. 岗位的 `rootOrgId/staffId` 不是每个岗位都返回，投递准备接口传 `null` 也能正常拿到简历列表。
+
+## 七、公司名单（与实习僧一致）
+
+`config.json` 里 `search.only_big_companies=true` + `search.company_keywords`（13 家，与实习僧的 `search.company_keywords` 完全一致）：
+
+字节跳动、滴滴、快手、小红书、得物App、百度、NIO蔚来、美团、哔哩哔哩、小米、网易、携程、京东
+
+- 公司名匹配用 `match.company_aliases`（智联上的公司全称，如「上海蔚来汽车有限公司」→ 蔚来、「得物」→ 得物App）
+- `match.exclude_companies` 是黑名单（默认沿用实习僧的「飞未云科」「万宝盛华」）
+- 说明：实习僧配置里把「字节跳动」放在 exclude_companies；智联这边先**没有**排除字节（因为按 13 家名单筛完后唯一方向匹配的就是字节的「数据分析实习生-业务中台」）。若要排除，把它加回 `exclude_companies` 即可。
+
+## 八、运行频率
+
+- GitHub Actions：`.github/workflows/zhaopin.yml` 里 `cron: "0 2 * * *"`（UTC 02:00）→ **每天 1 次，北京时间 10:00 左右**（GitHub 免费版可能延迟）
+- 可手动触发：Actions → 智联招聘自动投递 → Run workflow，`mode=run/collect/dryrun`
+- 想提高频率可把 cron 改成 `0 */3 * * *`（每 3 小时）——和实习僧一致，但智联防爬更严，建议先低频跑几天
