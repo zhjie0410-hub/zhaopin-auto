@@ -86,21 +86,28 @@ class Client:
             h.update(extra)
         return h
 
-    def _post(self, url: str, payload: dict) -> dict:
-        req = urllib.request.Request(
-            url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            method="POST", headers=self._headers({"Content-Type": "application/json"}))
-        try:
-            with self.opener.open(req, timeout=30) as resp:
-                body = resp.read().decode("utf-8", "ignore")
-        except urllib.error.HTTPError as e:
-            raise ZhaopinError(f"HTTP {e.code}: {e.read()[:200]!r}") from e
-        except Exception as e:
-            raise ZhaopinError(f"请求失败: {e}") from e
-        try:
-            return json.loads(body)
-        except Exception as e:
-            raise ZhaopinError(f"返回不是 JSON: {body[:200]!r}") from e
+    def _post(self, url: str, payload: dict, timeout: int = 30, retries: int = 3) -> dict:
+        import time
+        last = None
+        for attempt in range(1, retries + 1):
+            req = urllib.request.Request(
+                url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                method="POST", headers=self._headers({"Content-Type": "application/json"}))
+            try:
+                with self.opener.open(req, timeout=timeout) as resp:
+                    body = resp.read().decode("utf-8", "ignore")
+            except urllib.error.HTTPError as e:
+                last = ZhaopinError(f"HTTP {e.code}: {e.read()[:200]!r}")
+            except Exception as e:
+                last = ZhaopinError(f"请求失败: {e}")
+            else:
+                try:
+                    return json.loads(body)
+                except Exception as e:
+                    last = ZhaopinError(f"返回不是 JSON: {body[:200]!r}")
+            if attempt < retries:
+                time.sleep(1.5 * attempt)
+        raise last if last else ZhaopinError("请求失败")
 
     # ---------- 业务接口 ----------
     def search(self, keyword: str, city: str = "", page: int = 1, size: int = 20) -> dict:
