@@ -163,6 +163,25 @@ class Client:
         }
         return self._post(f"{BASE}/c/pc/alan/jobs/application?platform=13&version=0.0.0", payload)
 
+
+    def company_positions(self, company_id: str, page: int = 1, size: int = 50) -> dict:
+        """公司维度岗位列表（先按公司抓，再二次筛选）。
+
+        对应页面：https://www.zhaopin.com/companydetail/jobs-<companyCode>/
+        接口：cgate.zhaopin.com/positionbusiness/searchrecommend/searchPositionsCompany
+        """
+        payload = {
+            "S_SOU_COMPANY_ID": company_id,
+            "pageSize": size,
+            "pageIndex": page,
+            "S_SOU_SALARY_MIN": ",",
+            "S_SOU_SALARY_MAX": ",",
+            "S_SOU_WORK_CITY": "",
+            "S_SOU_JD_JOB_LEVEL": "",
+        }
+        return self._post(f"{CGATE}/positionbusiness/searchrecommend/searchPositionsCompany?platform=13&version=0.0.0",
+                          payload)
+
     def prologue(self, position_name: str) -> dict:
         """取该岗位对应的招呼语文本（投递后面板展示的打招呼内容）。"""
         return self._post(f"{CGATE}/imapi/imV2/getUserPrologueNew?platform=13&version=0.0.0",
