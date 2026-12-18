@@ -8,14 +8,17 @@
 ## 一、它做了什么
 
 ```
-1. 搜索：按关键词 + 城市 + 工作性质=实习，调 POST /c/i/search/positions 翻页
-2. 打分：标题方向（数据分析/数据科学/商业分析/策略运营/经营分析/用户增长）
-        + 技能关键词（SQL/Python/AB实验/指标体系/归因/用户增长…）+ 城市 + 新鲜度
-3. 投递：POST /c/pc/alan/jobs/application
-        自动挑「在线简历」+「附件简历」默认项提交
-4. 招呼语：投递时智联服务端按账号的「打招呼语」自动发给 HR
-          （接口 imapi/imV2/getUserPrologueNew 可读取本次使用的招呼语文案）
-5. 记录：data/jobs.db（岗位库 + 投递记录），自动去重、每日上限
+1. **公司维度采集**：按公司名单（与实习僧同款 13 家）逐家调
+   POST cgate.zhaopin.com/positionbusiness/searchrecommend/searchPositionsCompany
+   翻页抓该公司在招岗位（每页 50，最多 20 页/公司）
+2. **二次筛选**：只留「工作性质=实习」且标题命中方向词
+   （数据分析/数据科学/商业分析/策略运营/经营分析/策略分析/数据挖掘/数据运营）的岗位
+3. **打分**：方向 + 技能关键词（SQL/Python/AB实验/指标体系/归因/…）+ 城市 + 新鲜度
+4. **投递**：POST fe-api.zhaopin.com/c/pc/alan/jobs/application
+   自动带「在线简历」+「附件简历」（没设默认附件时自动取最新上传的 PDF）
+5. **招呼语**：投递时智联服务端按账号的「打招呼语」自动发给 HR
+   （接口 imapi/imV2/getUserPrologueNew 可读取本次使用的招呼语文案）
+6. **记录**：data/jobs.db（岗位库 + 投递记录），自动去重、每日上限
 ```
 
 ## 二、目录
@@ -94,3 +97,33 @@ python -m zhaopin run --yes --cookie-file cookies.json
 - GitHub Actions：`.github/workflows/zhaopin.yml` 里 `cron: "0 2 * * *"`（UTC 02:00）→ **每天 1 次，北京时间 10:00 左右**（GitHub 免费版可能延迟）
 - 可手动触发：Actions → 智联招聘自动投递 → Run workflow，`mode=run/collect/dryrun`
 - 想提高频率可把 cron 改成 `0 */3 * * *`（每 3 小时）——和实习僧一致，但智联防爬更严，建议先低频跑几天
+
+## 九、公司维度采集（2026-12-18 改版）
+
+之前是「关键词搜索 10 页 → 再用公司名过滤」，命中极少。现在改成**先按公司抓、再二次筛**：
+
+```
+POST https://cgate.zhaopin.com/positionbusiness/searchrecommend/searchPositionsCompany
+body: {"S_SOU_COMPANY_ID":"CZ469217510","pageSize":50,"pageIndex":1,
+       "S_SOU_SALARY_MIN":",","S_SOU_SALARY_MAX":",","S_SOU_WORK_CITY":"","S_SOU_JD_JOB_LEVEL":""}
+```
+
+公司 code 表（`config.json` → `search.companies`）：
+
+| 公司 | code | 智联在招数 |
+|---|---|---|
+| 字节跳动 | CZ469217510 | 281 |
+| 美团 | CZ383625320（北京三快在线科技） | 1000（封顶） |
+| 网易 | CZ147576900 | 92 |
+| 小米 | CZ483710520 | 177 |
+| NIO蔚来 | CZ279171030 | 203 |
+| 京东 | CZ192921310 | 1000（封顶） |
+| 得物App | CZ699283530 | 10 |
+| 百度 | CZ000147540 | 2 |
+| 携程 | CZ270820210 | 20 |
+| 滴滴 | CZ497850020 | 0 |
+| 小红书 | CZ582046620 | 0 |
+| 哔哩哔哩 | CZ467145980 | 0 |
+| 快手 | （未找到官方公司页） | - |
+
+首次实测：共抓 **2785** 个在招岗位 → 实习 157 个 → 方向匹配 **3 个**（美团 数据分析实习生 94 分、字节 数据分析实习生-业务中台 90 分、字节 AI模型数据运营 86 分）。
