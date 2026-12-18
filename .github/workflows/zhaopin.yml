@@ -12,9 +12,9 @@ on:
         type: choice
         options: [run, collect, dryrun]
       pages:
-        description: "每个关键词翻几页"
+        description: "每家公司最多翻几页（每页 50）"
         required: false
-        default: "3"
+        default: "20"
       limit:
         description: "本次最多投几份"
         required: false
@@ -46,7 +46,7 @@ jobs:
       - name: 执行
         run: |
           MODE="${{ github.event.inputs.mode || 'run' }}"
-          PAGES="${{ github.event.inputs.pages || '3' }}"
+          PAGES="${{ github.event.inputs.pages || '20' }}"
           LIMIT="${{ github.event.inputs.limit || '5' }}"
           echo "mode=$MODE pages=$PAGES limit=$LIMIT"
           if [ "$MODE" = "collect" ]; then
