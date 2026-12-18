@@ -80,6 +80,18 @@ def collect(client: Client, cfg: dict, store: Store, *, max_pages: int | None = 
     exclude_companies = match.get("exclude_companies") or []
     exclude_titles = match.get("exclude_title_keywords") or []
     min_score = float(match.get("min_score", 60))
+    only_big = bool(search.get("only_big_companies", False))
+    company_kws = search.get("company_keywords") or []
+    aliases = match.get("company_aliases") or {}
+
+    def company_ok(company: str) -> bool:
+        if not only_big:
+            return True
+        for kw in company_kws:
+            names = [kw] + list(aliases.get(kw) or [])
+            if any(n and n in company for n in names):
+                return True
+        return False
 
     seen, kept, skipped = set(), 0, 0
     for kw in keywords:
@@ -108,6 +120,9 @@ def collect(client: Client, cfg: dict, store: Store, *, max_pages: int | None = 
                         skipped += 1
                         continue
                     if any(w in title for w in exclude_titles):
+                        skipped += 1
+                        continue
+                    if not company_ok(company):
                         skipped += 1
                         continue
                     direction = pick_direction(title, direction_words)
@@ -140,6 +155,16 @@ def collect(client: Client, cfg: dict, store: Store, *, max_pages: int | None = 
                         kept += 1
                 if data.get("isEndPage") or len(lst) < size:
                     break
+    if only_big:
+        # 把库里不在当前公司名单的旧岗位标为跳过，避免 apply 时投到名单外的公司
+        stale = 0
+        for row in store.conn.execute("SELECT job_id, company FROM jobs").fetchall():
+            if not company_ok(row["company"] or ""):
+                store.conn.execute("UPDATE jobs SET verdict='跳过' WHERE job_id=?", (row["job_id"],))
+                stale += 1
+        store.conn.commit()
+        if stale:
+            print(f"  旧岗位移出推荐（不在当前公司名单）：{stale} 个")
     print(f"  搜索去重 {len(seen)} 个，过滤剔除 {skipped} 个，推荐 {kept} 个")
     return {"seen": len(seen), "kept": kept, "skipped": skipped}
 
@@ -168,6 +193,17 @@ def apply_jobs(client: Client, cfg: dict, store: Store, *, dry_run: bool = True,
     left = max(0, min(max_per_run, max_per_day - today))
 
     rows = store.candidates()
+    search_cfg = cfg.get("search", {})
+    if search_cfg.get("only_big_companies"):
+        kws = search_cfg.get("company_keywords") or []
+        aliases = (cfg.get("match") or {}).get("company_aliases") or {}
+        def _ok(company: str) -> bool:
+            for kw in kws:
+                for n in [kw] + list(aliases.get(kw) or []):
+                    if n and n in company:
+                        return True
+            return False
+        rows = [r for r in rows if _ok(r["company"] or "")]
     print(f"  候选 {len(rows)} 个，本次最多投 {left} 个{'（预检）' if dry_run else ''}")
     if not rows or left == 0:
         return {"attempted": 0, "success": 0, "failed": 0}
