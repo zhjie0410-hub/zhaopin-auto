@@ -93,10 +93,19 @@ def collect_companies(client: Client, cfg: dict, store: Store, *, max_pages: int
         total = 0
         got = interns = kept_c = 0
         for page in range(1, pages + 1):
-            try:
-                resp = client.company_positions(code, page=page, size=size)
-            except ZhaopinError as e:
-                print(f"  [{name}/p{page}] 请求失败：{e}")
+            resp = None
+            for attempt in range(3):
+                try:
+                    resp = client.company_positions(code, page=page, size=size)
+                except ZhaopinError as e:
+                    print(f"  [{name}/p{page}] 请求失败：{e}")
+                    resp = None
+                if resp and resp.get("data") is not None and resp.get("statusCode") in (200, None):
+                    break
+                if attempt < 2:
+                    import time as _time
+                    _time.sleep(3 * (attempt + 1))
+            if resp is None:
                 api_failed.append(name)
                 break
             data = resp.get("data") or {}
