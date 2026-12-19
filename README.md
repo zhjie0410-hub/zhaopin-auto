@@ -72,7 +72,7 @@ python -m zhaopin run --yes --cookie-file cookies.json
 
 仓库 Secret 里配置 `ZHAOPIN_COOKIES`（上面 JSON 数组格式，只保留 zhaopin 域的 cookie 即可）。
 
-- 定时：每天 `UTC 23:00`（北京时间 07:00）和 `UTC 04:00`（北京时间 12:00）各跑一次 `run --yes`（GitHub cron 常有几小时延迟）
+- 定时：每天 `UTC 22:20`（北京时间 06:20）和 `UTC 04:00`（北京时间 12:00）各跑一次 `run --yes`（GitHub cron 常有几小时延迟）
 - 手动：Actions → `智联招聘自动投递` → Run workflow（mode: run / collect / dryrun）
 
 ## 六、注意事项
@@ -94,9 +94,9 @@ python -m zhaopin run --yes --cookie-file cookies.json
 
 ## 八、运行频率
 
-- GitHub Actions：`.github/workflows/zhaopin.yml` 里 `cron: "0 23 * * *"`（北京 07:00）和 `cron: "0 4 * * *"`（北京 12:00）→ **每天 2 次**（GitHub cron 常有几小时延迟）
+- GitHub Actions：`.github/workflows/zhaopin.yml` 里 `cron: "20 22 * * *"`（北京 06:20）和 `cron: "0 4 * * *"`（北京 12:00）→ **每天 2 次**（GitHub cron 常有几小时延迟）
 - 可手动触发：Actions → 智联招聘自动投递 → Run workflow，`mode=run/collect/dryrun`
-- 目前为每天 2 次（北京 07:00、12:00）；因 GitHub 延迟，实际执行时间可能偏后几小时
+- 目前为每天 2 次（北京 06:20、12:00）；因 GitHub 延迟，实际执行时间可能偏后几小时
 
 ## 九、公司维度采集（2026-12-18 改版）
 
