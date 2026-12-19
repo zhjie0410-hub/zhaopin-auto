@@ -83,6 +83,7 @@ def collect_companies(client: Client, cfg: dict, store: Store, *, max_pages: int
 
     seen: set[str] = set()
     kept = 0
+    api_failed: list[str] = []
     for c in companies:
         name = c.get("name", "") or ""
         code = (c.get("code") or "").strip()
@@ -96,10 +97,14 @@ def collect_companies(client: Client, cfg: dict, store: Store, *, max_pages: int
                 resp = client.company_positions(code, page=page, size=size)
             except ZhaopinError as e:
                 print(f"  [{name}/p{page}] 请求失败：{e}")
+                api_failed.append(name)
                 break
             data = resp.get("data") or {}
             if page == 1:
                 total = int(data.get("count") or 0)
+                if not data or resp.get("statusCode") not in (200, None):
+                    print(f"  [{name}] 接口返回异常：{json.dumps(resp, ensure_ascii=False)[:260]}")
+                    api_failed.append(name)
             lst = data.get("list") or []
             if not lst:
                 break
@@ -168,6 +173,9 @@ def collect_companies(client: Client, cfg: dict, store: Store, *, max_pages: int
     if stale:
         print(f"  旧岗位移出推荐（不在当前公司名单）：{stale} 个")
     print(f"  共抓取 {len(seen)} 个岗位，推荐 {kept} 个")
+    codes_n = sum(1 for c in companies if (c.get("code") or "").strip())
+    if codes_n and len(set(api_failed)) >= codes_n:
+        raise ZhaopinError("全部公司接口返回异常/为空，可能是 cookie 失效或被风控，请检查 ZHAOPIN_COOKIES")
     return {"seen": len(seen), "kept": kept, "skipped": len(seen) - kept}
 
 
